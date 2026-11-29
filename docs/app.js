@@ -164,6 +164,24 @@
   $modal.addEventListener('click', function (e) { if (e.target === $modal) closeModal(); });
 
   function isAdmin() { return S.data && S.data.user.role === '管理者'; }
+  // 管理者兼任老師時，可以切到老師畫面（只看自己的派案）
+  function canTeach() { return isAdmin() && !!S.data.user.alsoTeacher; }
+  function teacherView() { return canTeach() && store.get(KP + 'mode', true) === 'teacher'; }
+  function myCases() {
+    if (!isAdmin()) return S.data.cases;
+    var me = S.data.user.id;
+    return S.data.cases.filter(function (c) { return c.teacherId === me; });
+  }
+  // 區域含設定字（預設「新竹市」）的個案，姓名用綠色
+  function cityName(name, region) {
+    var keys = String(settings().cityKey || '').split(/[,，、\s]+/).filter(Boolean);
+    var hit = region && keys.some(function (k) { return String(region).indexOf(k) >= 0; });
+    return hit ? '<span class="city">' + esc(name) + '</span>' : esc(name);
+  }
+  function caseName(c) {
+    var cl = (S.data.clients || []).filter(function (x) { return x.id === c.clientId; })[0];
+    return cityName(c.caseName, c.region || (cl && cl.region));
+  }
   function rules() {
     var r = S.data.rules || {}, st = S.data.settings || {};
     return { normal: st.normalDays || r.normal || 7, max: st.maxDays || r.max || 15, range: r.range || 120 };
@@ -255,7 +273,7 @@
     },
     saveSettings: function (d, p) {
       d.settings = Object.assign({}, d.settings);
-      Object.keys(p.values).forEach(function (k) { d.settings[k] = k === 'closeSystem' ? String(p.values[k]) : Number(p.values[k]); });
+      Object.keys(p.values).forEach(function (k) { d.settings[k] = (k === 'closeSystem' || k === 'cityKey') ? String(p.values[k]) : Number(p.values[k]); });
     },
     reply: function (d, p) {
       var c = cById(d, p.caseId); setFirst(d, c, p.date, p.reason); c.status = '待服務'; c.repliedAt = nowStr();
@@ -322,7 +340,8 @@
     convertLegacy: function (d, p) { legacyLocal(d, cById(d, p.caseId), p.lastDate); },
     updateUser: function (d, p) {
       var u = d.users.filter(function (x) { return x.id === p.id; })[0];
-      u.name = p.name.trim(); u.phone = p.phone.replace(/\D/g, ''); u.role = p.role; u.active = !!p.active;
+      u.name = p.name.trim(); u.phone = p.phone.replace(/\D/g, ''); u.role = p.role; u.active = !!p.active; u.alsoTeacher = !!p.alsoTeacher;
+      if (d.user.id === u.id) d.user.alsoTeacher = u.alsoTeacher;
     },
     saveOptions: function (d, p) {
       var seen = {};
@@ -378,14 +397,43 @@
 
   function render() {
     var manual = isAdmin() ? 'manual/admin.html' : 'manual/teacher.html';
-    $who.innerHTML = '<span class="uname">' + esc(S.data.user.name) + '</span><span class="role">' + esc(S.data.user.role) + '</span>' +
+    var tv = teacherView();
+    if (tv) manual = 'manual/teacher.html';
+    $who.innerHTML = '<span class="uname">' + esc(S.data.user.name) + '</span><span class="role">' + (tv ? '老師' : esc(S.data.user.role)) + '</span>' +
+      (canTeach() ? '<button id="swView" class="sw">' + '<span class="lg">切到</span>' + (tv ? '管理者' : '老師') + '</button>' : '') +
+      '<button id="chPin">改 PIN</button>' +
       '<a class="help" href="' + manual + '" target="_blank" rel="noopener">說明</a><button id="logout">登出</button>';
+    var sw = document.getElementById('swView');
+    if (sw) sw.onclick = function () {
+      store.set(KP + 'mode', tv ? 'admin' : 'teacher', true);
+      if (!tv) S.tTab = '待回覆';
+      window.scrollTo(0, 0); render();
+    };
+    document.getElementById('chPin').onclick = changePinDialog;
     document.getElementById('logout').onclick = function () {
       if (S.queue.length) return toast('資料還在儲存中，請稍候再登出', true);
       if (!confirm('確定要登出？下次需要重新輸入手機與 PIN。')) return;
       api('logout').catch(function () {}).then(logoutLocal);
     };
-    if (isAdmin()) renderAdmin(); else renderTeacher();
+    if (isAdmin() && !tv) renderAdmin(); else renderTeacher();
+  }
+  function changePinDialog() {
+    openModal('<h2>改我的 PIN</h2>' +
+      '<label for="pOld">目前的 PIN</label><input id="pOld" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password">' +
+      '<label for="pNew">新的 PIN（4 位數字）</label><input id="pNew" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password">' +
+      '<label for="pNew2">再輸入一次新的 PIN</label><input id="pNew2" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password">' +
+      '<p class="muted small">改完後，下次登入就用新的 PIN。已經登入的裝置不會被登出。</p>' +
+      '<div class="foot"><button class="btn" data-close>取消</button><button class="btn primary" id="pOk">確定修改</button></div>');
+    document.getElementById('pOk').onclick = function () {
+      var o = document.getElementById('pOld').value.trim(), n = document.getElementById('pNew').value.trim(), n2 = document.getElementById('pNew2').value.trim();
+      if (!/^\d{4}$/.test(o)) return toast('請輸入目前的 4 碼 PIN', true);
+      if (!/^\d{4}$/.test(n)) return toast('新 PIN 要是 4 位數字', true);
+      if (n !== n2) return toast('兩次輸入的新 PIN 不一樣', true);
+      if (S.queue.length) return toast('資料還在儲存中，請稍候再改', true);
+      var btn = this; btn.disabled = true; btn.textContent = '修改中…';
+      api('changePin', { oldPin: o, newPin: n }).then(function () { closeModal(); toast('PIN 已更新，下次登入請用新的 PIN'); })
+        .catch(function () { btn.disabled = false; btn.textContent = '確定修改'; });
+    };
   }
 
   // ===== 派案資訊 =====
@@ -405,7 +453,7 @@
   function elapsed(c) { return diff(c.dispatchDate, today()); }
   // ===== 服務紀錄與規則（和後端同一套規則，畫面上先判斷，不用等伺服器） =====
   function settings() {
-    var d = { maxAhead: 4, monthCap: 3, gapDays: 7, remindDays: 21, normalDays: 7, maxDays: 15, closeSystem: '照管系統' };
+    var d = { maxAhead: 4, monthCap: 3, gapDays: 7, remindDays: 21, normalDays: 7, maxDays: 15, closeSystem: '照管系統', cityKey: '新竹市' };
     return Object.assign(d, S.data.settings || {});
   }
   function liveVisits() { return (S.data.visits || []).filter(function (v) { return v.status !== '已取消'; }); }
@@ -520,7 +568,7 @@
       if (list.length) {
         h += '<span class="mcnt">' + (late ? '<i class="late">' + late + '</i>' : '') + (bk ? '<i class="bk">' + bk + '</i>' : '') + (dn ? '<i class="dn">' + dn + '</i>' : '') + '</span>';
         h += '<span class="mnames">' + list.slice(0, 3).map(function (x) {
-          return '<em class="' + (x.v.status === '已完成' ? 'dn' : (x.v.date < t0 ? 'late' : 'bk')) + '">' + esc(x.c.caseName) + (admin ? '．' + esc(x.v.teacherName) : '') + '</em>';
+          return '<em class="' + (x.v.status === '已完成' ? 'dn' : (x.v.date < t0 ? 'late' : 'bk')) + '">' + caseName(x.c) + (admin ? '．' + esc(x.v.teacherName) : '') + '</em>';
         }).join('') + (list.length > 3 ? '<em>…還有 ' + (list.length - 3) + ' 筆</em>' : '') + '</span>';
       }
       h += '</button>';
@@ -532,7 +580,7 @@
     day.forEach(function (x) {
       var v = x.v, c = x.c, past = v.status === '已預約' && v.date < t0;
       var tag = v.status === '已完成' ? '<span class="tag ok">已完成</span>' : (past ? '<span class="tag bad">未回報</span>' : '<span class="tag">已預約</span>');
-      h += '<div class="vrow' + (v.status === '已完成' ? ' done' : '') + '"><span class="mcase"><b>' + esc(c.caseName) + '</b> <span class="muted small">' + esc(v.service) +
+      h += '<div class="vrow' + (v.status === '已完成' ? ' done' : '') + '"><span class="mcase"><b>' + caseName(c) + '</b> <span class="muted small">' + esc(v.service) +
         (c.region ? '．' + esc(c.region) : '') + (admin ? '．' + esc(v.teacherName) : '') + '．' + visitNo(v) + '</span></span>' + tag + visitActs(v, admin) + '</div>';
     });
     return h + '</div>';
@@ -551,7 +599,7 @@
   }
 
   function caseHead(c, showTeacher) {
-    var h = '<h3>' + esc(c.caseName) + (c.caseNo ? ' <span class="muted small">' + esc(c.caseNo) + '</span>' : '') +
+    var h = '<h3>' + caseName(c) + (c.caseNo ? ' <span class="muted small">' + esc(c.caseNo) + '</span>' : '') +
       (c.legacy === 'Y' ? ' <span class="tag gray">舊案</span>' : '') + '</h3>';
     h += '<div class="meta">' + esc(c.service) + (c.region ? '．' + esc(c.region) : '') +
       (showTeacher ? '．老師：' + esc(c.teacherName) : '') + '</div>';
@@ -563,7 +611,7 @@
 
   // ===== 老師畫面 =====
   function renderTeacher() {
-    var cs = S.data.cases;
+    var cs = myCases();
     var groups = {
       '待回覆': cs.filter(function (c) { return c.status === '待回覆'; }),
       '待服務': cs.filter(function (c) { return c.status === '待服務'; }),
@@ -1009,7 +1057,7 @@
     return '<div class="card ' + cls + '">' + h + '</div>';
   }
 
-  function teachers() { return S.data.users.filter(function (u) { return u.role === '老師' && u.active; }); }
+  function teachers() { return S.data.users.filter(function (u) { return (u.role === '老師' || u.alsoTeacher) && u.active; }); }
   function selectHtml(id, list, val, placeholder) {
     var h = '<select id="' + id + '"><option value="">' + placeholder + '</option>';
     list.forEach(function (o) {
@@ -1136,7 +1184,7 @@
     h += '<div class="scroll"><table class="list"><thead><tr><th>代碼</th><th>姓名</th><th>照管編號</th><th>區域</th><th>進行中／全部派案</th><th></th></tr></thead><tbody>';
     list.forEach(function (cl) {
       var n = count[cl.id] || { open: 0, all: 0 };
-      h += '<tr><td>' + esc(cl.id) + '</td><td>' + esc(cl.name) + '</td><td>' + esc(cl.careNo) + '</td><td>' + esc(cl.region) + '</td>' +
+      h += '<tr><td>' + esc(cl.id) + '</td><td>' + cityName(cl.name, cl.region) + '</td><td>' + esc(cl.careNo) + '</td><td>' + esc(cl.region) + '</td>' +
         '<td>' + n.open + '／' + n.all + '</td><td style="text-align:right"><button class="btn sm" data-a="editClient" data-cid="' + esc(cl.id) + '">修改</button></td></tr>';
     });
     return h + '</tbody></table></div>';
@@ -1148,12 +1196,13 @@
       '<div><label for="uName">姓名</label><input id="uName" type="text"></div>' +
       '<div><label for="uPhone">手機</label><input id="uPhone" type="tel" inputmode="numeric" placeholder="09xxxxxxxx"></div>' +
       '<div><label for="uRole">角色</label>' + selectHtml('uRole', ['老師', '管理者'], '老師', '請選擇') + '</div>' +
+      '<div><label class="check" style="margin-top:28px"><input id="uAlso" type="checkbox"> 管理者兼任老師（可以被派案）</label></div>' +
       '</div><button class="btn primary block" data-a="addUser">新增並產生 PIN</button></div>';
     h += '<table class="list"><thead><tr><th>姓名</th><th>手機</th><th>角色</th><th></th></tr></thead><tbody>';
     us.forEach(function (u) {
       h += '<tr' + (u.active ? '' : ' class="muted"') + '><td>' + esc(u.name) +
         (u.active ? '' : ' <span class="tag gray">停用</span>') + (u.locked ? ' <span class="tag bad">鎖定</span>' : '') + '</td>' +
-        '<td>' + esc(u.phone) + '</td><td>' + esc(u.role) + '</td>' +
+        '<td>' + esc(u.phone) + '</td><td>' + esc(u.role) + (u.alsoTeacher ? '＋老師' : '') + '</td>' +
         '<td style="text-align:right;white-space:nowrap"><button class="btn sm" data-a="editUser" data-id="' + u.id + '">修改</button> ' +
         '<button class="btn sm" data-a="resetPin" data-id="' + u.id + '">重設 PIN</button></td></tr>';
     });
@@ -1181,6 +1230,7 @@
       h += '<div><label for="set_' + k + '">' + FIRST_LABELS[k][0] + '（' + FIRST_LABELS[k][1] + '）</label><input id="set_' + k + '" type="number" inputmode="numeric" value="' + st[k] + '"></div>';
     });
     h += '<div><label for="set_closeSystem">結案後提醒老師登打的系統名稱</label><input id="set_closeSystem" type="text" maxlength="30" value="' + esc(st.closeSystem) + '"></div>';
+    h += '<div><label for="set_cityKey">區域含這些字時，個案姓名用<span class="city">綠色</span>標示（多個用逗號分開，空白就不標）</label><input id="set_cityKey" type="text" maxlength="30" value="' + esc(st.cityKey || '') + '"></div>';
     h += '</div><button class="btn primary" style="margin-top:8px" data-a="saveSet2">儲存</button></div>';
     ['服務碼別', '區域', '超過7天原因', '結案原因', '異常通報原因'].forEach(function (cat) {
       var hint = cat === '超過7天原因' ? '老師選到第 ' + (rules().normal + 1) + ' 天以後時的常用原因，一行一個。「其他」會自動排在最後，不用寫。全部清空會恢復預設。' :
@@ -1306,7 +1356,8 @@
       case 'addUser':
         var nm = document.getElementById('uName').value.trim(), ph = document.getElementById('uPhone').value.trim(), rl = document.getElementById('uRole').value;
         if (!nm || !ph || !rl) return toast('請填寫姓名、手機與角色', true);
-        act('createUser', { name: nm, phone: ph, role: rl }).then(function (d) { showPin(nm, d.result.pin); });
+        act('createUser', { name: nm, phone: ph, role: rl, alsoTeacher: rl === '管理者' && document.getElementById('uAlso').checked })
+          .then(function (d) { showPin(nm, d.result.pin); });
         break;
       case 'editUser':
         var u = S.data.users.filter(function (x) { return x.id === id; })[0];
@@ -1314,12 +1365,14 @@
           '<label for="eName">姓名</label><input id="eName" type="text" value="' + esc(u.name) + '">' +
           '<label for="ePhone">手機</label><input id="ePhone" type="tel" inputmode="numeric" value="' + esc(u.phone) + '">' +
           '<label for="eRole">角色</label>' + selectHtml('eRole', ['老師', '管理者'], u.role, '請選擇') +
-          '<label class="check" style="margin-top:14px"><input id="eAct" type="checkbox"' + (u.active ? ' checked' : '') + '> 啟用</label>' +
+          '<label class="check" style="margin-top:14px"><input id="eAlso" type="checkbox"' + (u.alsoTeacher ? ' checked' : '') + '> 管理者兼任老師（可以被派案、切到老師畫面）</label>' +
+          '<label class="check" style="margin-top:8px"><input id="eAct" type="checkbox"' + (u.active ? ' checked' : '') + '> 啟用</label>' +
           '<p class="muted small">改手機、角色或停用後，這個人要重新登入。</p>' +
           '<div class="foot"><button class="btn" data-close>取消</button><button class="btn primary" id="eOk">儲存</button></div>');
         document.getElementById('eOk').onclick = function () {
           act('updateUser', { id: u.id, name: document.getElementById('eName').value, phone: document.getElementById('ePhone').value,
-            role: document.getElementById('eRole').value, active: document.getElementById('eAct').checked }, '已儲存', true);
+            role: document.getElementById('eRole').value, active: document.getElementById('eAct').checked,
+            alsoTeacher: document.getElementById('eRole').value === '管理者' && document.getElementById('eAlso').checked }, '已儲存', true);
         };
         break;
       case 'resetPin':
@@ -1362,6 +1415,7 @@
         if (bad2) return toast(bad2 + '請填正整數', true);
         if (v2.maxDays <= v2.normalDays) return toast('最遲天數要大於正常天數', true);
         v2.closeSystem = document.getElementById('set_closeSystem').value.trim();
+        v2.cityKey = document.getElementById('set_cityKey').value.trim();
         if (!v2.closeSystem) return toast('請填寫系統名稱', true);
         act('saveSettings', { values: v2 }, '已儲存', true);
         break;
