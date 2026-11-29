@@ -265,11 +265,11 @@
     seeClosed: function (d, p) { p.caseIds.forEach(function (id) { var c = cById(d, id); if (c) c.closeSeen = 'Y'; }); },
     createClient: function (d, p) {
       d.clients = d.clients || [];
-      d.clients.push({ id: p.id, name: p.name, careNo: p.careNo, region: p.region, note: p.note, createdAt: nowStr() });
+      d.clients.push({ id: p.id, name: p.name, careNo: p.careNo, period: p.period, region: p.region, note: p.note, createdAt: nowStr() });
     },
     updateClient: function (d, p) {
-      var cl = clientById(d, p.id); cl.name = p.name; cl.careNo = p.careNo; cl.region = p.region; cl.note = p.note;
-      d.cases.forEach(function (c) { if (c.clientId === cl.id) { c.caseName = cl.name; c.caseNo = cl.careNo; } });
+      var cl = clientById(d, p.id); cl.name = p.name; cl.careNo = p.careNo; cl.period = p.period; cl.region = p.region; cl.note = p.note;
+      d.cases.forEach(function (c) { if (c.clientId === cl.id) { c.caseName = cl.name; c.caseNo = cl.careNo; c.period = cl.period; } });
     },
     saveSettings: function (d, p) {
       d.settings = Object.assign({}, d.settings);
@@ -327,12 +327,12 @@
     updateCase: function (d, p) {
       var c = cById(d, p.caseId);
       Object.keys(p.fields).forEach(function (k) { if ((k !== 'dispatchDate' && k !== 'clientId' && k !== 'service') || c.status === '待回覆') c[k] = p.fields[k]; });
-      var cl = clientById(d, c.clientId); if (cl) { c.caseName = cl.name; c.caseNo = cl.careNo; }
+      var cl = clientById(d, c.clientId); if (cl) { c.caseName = cl.name; c.caseNo = cl.careNo; c.period = cl.period; }
       c.updatedAt = nowStr();
     },
     createCase: function (d, p) {
       var f = p.fields, t = d.users.filter(function (u) { return u.id === f.teacherId; })[0], cl = clientById(d, f.clientId) || {};
-      d.cases.push({ id: 'tmp-' + Date.now(), clientId: f.clientId, caseNo: cl.careNo || '', caseName: cl.name || '', service: f.service, region: f.region || cl.region || '',
+      d.cases.push({ id: 'tmp-' + Date.now(), clientId: f.clientId, caseNo: cl.careNo || '', period: cl.period || '', caseName: cl.name || '', service: f.service, region: f.region || cl.region || '',
         dispatchDate: f.dispatchDate, teacherId: t.id, teacherName: t.name, note: f.note, status: '待回覆', reassignCount: '0',
         firstDate: '', day: '', createdAt: nowStr(), updatedAt: nowStr() });
       if (f.legacy) legacyLocal(d, d.cases[d.cases.length - 1], f.lastDate);
@@ -599,7 +599,7 @@
   }
 
   function caseHead(c, showTeacher) {
-    var h = '<h3>' + caseName(c) + (c.caseNo ? ' <span class="muted small">' + esc(c.caseNo) + '</span>' : '') +
+    var h = '<h3>' + caseName(c) + (c.period ? ' <span class="muted small">' + esc(c.period) + '</span>' : '') +
       (c.legacy === 'Y' ? ' <span class="tag gray">舊案</span>' : '') + '</h3>';
     h += '<div class="meta">' + esc(c.service) + (c.region ? '．' + esc(c.region) : '') +
       (showTeacher ? '．老師：' + esc(c.teacherName) : '') + '</div>';
@@ -967,7 +967,7 @@
     h += '<input id="q" class="search" type="text" placeholder="搜尋個案姓名、編號、老師" value="' + esc(S.q) + '">';
     var list = g[S.filter];
     var q = S.q.trim();
-    if (q) list = list.filter(function (c) { return [c.caseName, c.caseNo, c.clientId, c.teacherName, c.service, c.region].join(' ').indexOf(q) >= 0; });
+    if (q) list = list.filter(function (c) { return [c.caseName, c.caseNo, c.period, c.clientId, c.teacherName, c.service, c.region].join(' ').indexOf(q) >= 0; });
 
     var sorters = {
       '待回覆': function (a, b) { return a.dispatchDate.localeCompare(b.dispatchDate); },
@@ -1067,7 +1067,7 @@
     return h + '</select>';
   }
 
-  function clientLabel(cl) { return cl.id + '　' + cl.name + (cl.careNo ? '（' + cl.careNo + '）' : ''); }
+  function clientLabel(cl) { return cl.id + '　' + cl.name + (cl.period ? '　' + cl.period : '') + (cl.careNo ? '（案號 ' + cl.careNo + '）' : ''); }
   function clientOptions(q, sel) {
     q = (q || '').trim();
     var list = (S.data.clients || []).filter(function (cl) { return !q || clientLabel(cl).indexOf(q) >= 0 || cl.id === sel; });
@@ -1082,7 +1082,7 @@
     var tlist = teachers().map(function (t) { return { value: t.id, text: t.name }; });
     var lock = c && c.status !== '待回覆';
     var h = '<div class="form">' + (c ? '<h2>修改派案</h2>' : '') +
-      '<label for="fCq">個案（必選）</label><div class="pick"><input id="fCq" type="text" placeholder="輸入姓名、代碼或照管編號搜尋"' + (lock ? ' disabled' : '') + '>' +
+      '<label for="fCq">個案（必選）</label><div class="pick"><input id="fCq" type="text" placeholder="輸入姓名、代碼、服務期程或案號搜尋"' + (lock ? ' disabled' : '') + '>' +
       (lock ? '' : '<button type="button" class="btn" data-a="newClient">新增個案</button>') + '</div>' +
       '<select id="fClient"' + (lock ? ' disabled' : '') + '>' + clientOptions('', src.clientId) + '</select>' +
       (lock ? '<div class="muted small">老師回覆後，不能更換個案和服務碼別</div>' : '') +
@@ -1151,16 +1151,17 @@
     openModal('<h2>' + (cl ? '修改個案 ' + esc(cl.id) : '新增個案') + '</h2>' +
       (cl ? '' : '<div class="muted small">個案代碼由系統編號：' + nextClientId() + '</div>') +
       '<label for="kName">姓名（必填）</label><input id="kName" type="text" value="' + esc(cl ? cl.name : '') + '">' +
-      '<label for="kNo">照管編號（選填）</label><input id="kNo" type="text" value="' + esc(cl ? cl.careNo : '') + '">' +
+      '<label for="kPer">服務期程</label><input id="kPer" type="text" placeholder="例如 115/12～116/5" value="' + esc(cl ? cl.period : '') + '">' +
+      '<label for="kNo">案號（照管系統上的案號，選填）</label><input id="kNo" type="text" value="' + esc(cl ? cl.careNo : '') + '">' +
       '<label for="kReg">區域</label>' + selectHtml('kReg', o['區域'] || [], cl ? cl.region : '', '請選擇') +
       '<label for="kNote">備註</label><textarea id="kNote">' + esc(cl ? cl.note : '') + '</textarea>' +
       '<div class="foot"><button class="btn" data-close>取消</button><button class="btn primary" id="kOk">儲存</button></div>');
     document.getElementById('kOk').onclick = function () {
-      var f = { name: document.getElementById('kName').value.trim(), careNo: document.getElementById('kNo').value.trim(),
+      var f = { name: document.getElementById('kName').value.trim(), careNo: document.getElementById('kNo').value.trim(), period: document.getElementById('kPer').value.trim(),
         region: document.getElementById('kReg').value, note: document.getElementById('kNote').value.trim() };
       if (!f.name) return toast('請填寫個案姓名', true);
       var dup = (S.data.clients || []).filter(function (x) { return f.careNo && x.careNo === f.careNo && (!cl || x.id !== cl.id); })[0];
-      if (dup) return toast('照管編號 ' + f.careNo + ' 已經是 ' + dup.id + ' ' + dup.name, true);
+      if (dup) return toast('案號 ' + f.careNo + ' 已經是 ' + dup.id + ' ' + dup.name, true);
       if (cl) { f.id = cl.id; act('updateClient', f, '已儲存個案', true); return; }
       f.id = nextClientId();
       if (fromCaseForm) { S.caseDraft = caseFormValues(); S.caseDraft.clientId = f.id; }
@@ -1169,7 +1170,7 @@
   }
   function clientsView() {
     var q = (S.cq || '').trim();
-    var list = (S.data.clients || []).filter(function (cl) { return !q || [cl.id, cl.name, cl.careNo, cl.region].join(' ').indexOf(q) >= 0; });
+    var list = (S.data.clients || []).filter(function (cl) { return !q || [cl.id, cl.name, cl.careNo, cl.period, cl.region].join(' ').indexOf(q) >= 0; });
     list.sort(function (a, b) { return b.id.localeCompare(a.id); });
     var count = {};
     S.data.cases.forEach(function (c) {
@@ -1179,12 +1180,12 @@
       if (['待回覆', '待服務', '服務中'].indexOf(c.status) >= 0) count[c.clientId].open++;
     });
     var h = '<div class="acts" style="margin:0 0 10px"><button class="btn primary" data-a="newClient2">新增個案</button></div>' +
-      '<input id="cq" class="search" type="text" placeholder="搜尋代碼、姓名、照管編號、區域" value="' + esc(S.cq || '') + '">';
+      '<input id="cq" class="search" type="text" placeholder="搜尋代碼、姓名、服務期程、案號、區域" value="' + esc(S.cq || '') + '">';
     if (!list.length) return h + '<div class="empty">沒有個案資料</div>';
-    h += '<div class="scroll"><table class="list"><thead><tr><th>代碼</th><th>姓名</th><th>照管編號</th><th>區域</th><th>進行中／全部派案</th><th></th></tr></thead><tbody>';
+    h += '<div class="scroll"><table class="list"><thead><tr><th>代碼</th><th>姓名</th><th>服務期程</th><th>案號</th><th>區域</th><th>進行中／全部派案</th><th></th></tr></thead><tbody>';
     list.forEach(function (cl) {
       var n = count[cl.id] || { open: 0, all: 0 };
-      h += '<tr><td>' + esc(cl.id) + '</td><td>' + cityName(cl.name, cl.region) + '</td><td>' + esc(cl.careNo) + '</td><td>' + esc(cl.region) + '</td>' +
+      h += '<tr><td>' + esc(cl.id) + '</td><td>' + cityName(cl.name, cl.region) + '</td><td>' + esc(cl.period) + '</td><td>' + esc(cl.careNo) + '</td><td>' + esc(cl.region) + '</td>' +
         '<td>' + n.open + '／' + n.all + '</td><td style="text-align:right"><button class="btn sm" data-a="editClient" data-cid="' + esc(cl.id) + '">修改</button></td></tr>';
     });
     return h + '</tbody></table></div>';
