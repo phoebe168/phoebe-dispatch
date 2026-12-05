@@ -252,6 +252,15 @@
   function vById(d, id) { return (d.visits || []).filter(function (v) { return v.id === id; })[0]; }
   var LOCAL = {
     bookVisit: function (d, p) { newVisitLocal(d, cById(d, p.caseId), p.date, '後續'); },
+    backfillVisit: function (d, p) {
+      newVisitLocal(d, cById(d, p.caseId), p.date, '補登');
+      var v = d.visits[d.visits.length - 1]; v.status = '待核准'; v.reason = p.reason;
+    },
+    reviewBackfill: function (d, p) {
+      var v = vById(d, p.visitId);
+      if (p.approve) { v.status = '已完成'; v.doneAt = nowStr(); } else { v.status = '已退回'; v.rejectReason = p.note; }
+      v.reviewedBy = d.user.name;
+    },
     moveVisit: function (d, p) { vById(d, p.visitId).date = p.date; },
     cancelVisit: function (d, p) { vById(d, p.visitId).status = '已取消'; },
     completeVisit: function (d, p) {
@@ -349,6 +358,10 @@
       if (p.category === '超過7天原因') {
         vals = vals.filter(function (v) { return v !== '其他' && v !== '其他：'; });
         if (!vals.length) vals = DEFAULT_OVER_REASONS.slice();
+      }
+      if (p.category === '補登原因') {
+        vals = vals.filter(function (v) { return v !== '其他' && v !== '其他：' && v !== '其它'; });
+        if (!vals.length) vals = ['舊案帶入時日期有誤', '服務後忘記在系統預約'];
       }
       if (p.category === '異常通報原因') {
         vals = vals.filter(function (v) { return v !== '其他' && v !== '其他：' && v !== '其它'; });
@@ -456,7 +469,17 @@
     var d = { maxAhead: 4, monthCap: 3, gapDays: 7, remindDays: 21, normalDays: 7, maxDays: 15, closeSystem: '照管系統', cityKey: '新竹市' };
     return Object.assign(d, S.data.settings || {});
   }
-  function liveVisits() { return (S.data.visits || []).filter(function (v) { return v.status !== '已取消'; }); }
+  // 規則、行事曆只算「已預約」「已完成」；待核准、已退回的補登不算
+  function liveVisits() { return (S.data.visits || []).filter(function (v) { return v.status === '已預約' || v.status === '已完成'; }); }
+  function shownVisitsOf(c) {
+    return (S.data.visits || []).filter(function (v) { return v.caseId === c.id && v.status !== '已取消'; })
+      .sort(function (a, b) { return a.date.localeCompare(b.date); });
+  }
+  function pendingBackfills(c) { return (S.data.visits || []).filter(function (v) { return v.caseId === c.id && v.kind === '補登' && v.status === '待核准'; }); }
+  function backfillReasons() {
+    var o = S.data.options && S.data.options['補登原因'];
+    return o && o.length ? o : ['舊案帶入時日期有誤', '服務後忘記在系統預約'];
+  }
   function visitsOf(c) { return liveVisits().filter(function (v) { return v.caseId === c.id; }).sort(function (a, b) { return a.date.localeCompare(b.date); }); }
   function upcomingOf(c) { return visitsOf(c).filter(function (v) { return v.status === '已預約'; }); }
   function lastDoneOf(c) { var x = visitsOf(c).filter(function (v) { return v.status === '已完成'; }); return x.length ? x[x.length - 1].date : ''; }
@@ -496,14 +519,33 @@
     var o = S.data.options && S.data.options['結案原因'];
     return o && o.length ? o : ['服務完成', '強制結案-死亡'];
   }
-  function visitRow(v, n, admin) {
+  function visitRow(v, n, admin, c) {
     var past = v.status === '已預約' && v.date < today();
-    var tag = v.status === '已完成' ? '<span class="tag ok">已完成</span>' : (past ? '<span class="tag bad">未回報</span>' : '<span class="tag">已預約</span>');
-    var h = '<div class="vrow' + (v.status === '已完成' ? ' done' : '') + '"><span class="vno">' + (v.kind === '舊案' ? '上次服務' : (v.kind === '首次' ? '第 1 次' : '第 ' + n + ' 次')) + '</span>' +
-      '<span class="vdate">' + full(v.date) + '</span>' + tag;
-    return h + visitActs(v, admin) + '</div>';
+    var tag = { '已完成': '<span class="tag ok">已完成</span>', '待核准': '<span class="tag warn">補登待核准</span>', '已退回': '<span class="tag gray">補登已退回</span>' }[v.status] ||
+      (past ? '<span class="tag bad">未回報</span>' : '<span class="tag">已預約</span>');
+    var label = v.kind === '舊案' ? '上次服務' : (v.status === '待核准' || v.status === '已退回' ? '補登' : (v.kind === '首次' ? '第 1 次' : '第 ' + n + ' 次'));
+    var h = '<div class="vrow' + (v.status === '已完成' ? ' done' : '') + (v.status === '已退回' ? ' rej' : '') + '"><span class="vno">' + label + '</span>' +
+      '<span class="vdate">' + full(v.date) + '</span>' + tag + visitActs(v, admin);
+    // 補登的原因、退回原因；核准前提醒規則衝突
+    if (v.kind === '補登' && v.status !== '已完成' && (v.reason || v.rejectReason)) {
+      h += '<div class="vnote">' + (v.reason ? '補登原因：' + esc(v.reason) : '') + (v.rejectReason ? '<br>退回原因：' + esc(v.rejectReason) : '') + '</div>';
+    }
+    if (c && v.status === '待核准') {
+      var w = ruleCheck(c, v.date, v.id);
+      if (w) h += '<div class="vnote bad">注意：' + esc(w) + '。這是已經發生的服務，核准時請自行判斷。</div>';
+    }
+    if (c && v.status === '已預約' && v.date >= today()) {
+      var w2 = ruleCheck(c, v.date, v.id);
+      if (w2) h += '<div class="vnote bad">這次預約不符合規則：' + esc(w2) + (admin ? '' : '，請改時間') + '</div>';
+    }
+    return h + '</div>';
   }
   function visitActs(v, admin) {
+    if (v.status === '待核准') {
+      if (admin) return '<span class="vacts"><button class="btn sm ok" data-a="bfok" data-vid="' + v.id + '">核准</button>' +
+        '<button class="btn sm danger" data-a="bfno" data-vid="' + v.id + '">退回</button></span>';
+      return '<span class="vacts"><button class="btn sm" data-a="vcancel" data-vid="' + v.id + '">撤回</button></span>';
+    }
     if (v.status !== '已預約') return '';
     var b = [];
     if (v.date <= today()) b.push('<button class="btn sm ok" data-a="vdone" data-vid="' + v.id + '">' + (admin ? '代為回報完成' : '完成') + '</button>');
@@ -586,10 +628,13 @@
     return h + '</div>';
   }
   function visitList(c, admin) {
-    var vs = visitsOf(c);
+    var vs = shownVisitsOf(c);
     if (!vs.length) return '';
     var n = 0;
-    return '<div class="visits">' + vs.map(function (v) { if (v.kind !== '舊案') n++; return visitRow(v, n, admin); }).join('') + '</div>';
+    return '<div class="visits">' + vs.map(function (v) {
+      if (v.kind !== '舊案' && (v.status === '已預約' || v.status === '已完成')) n++;
+      return visitRow(v, n, admin, c);
+    }).join('') + '</div>';
   }
   function remindNote(c) {
     var lv = remindLevel(c);
@@ -683,6 +728,7 @@
       h += remindNote(c);
       h += '<div class="acts">' +
         '<button class="btn primary" data-a="book" data-id="' + c.id + '"' + (up >= mx ? ' disabled' : '') + '>預約下一次（已約 ' + up + '/' + mx + '）</button>' +
+        '<button class="btn" data-a="backfill" data-id="' + c.id + '">補登已服務</button>' +
         '<button class="btn danger" data-a="close" data-id="' + c.id + '">結案</button></div>';
     } else {
       h += caseHead(c);
@@ -830,13 +876,13 @@
     return o && o.length ? o : ['家屬無法配合時間', '家屬不想參加'];
   }
   function choiceDialog(o, onOk) {
-    openModal('<h2>' + o.title + '</h2><div class="muted small">' + o.sub + '</div>' +
+    openModal('<h2>' + o.title + '</h2><div class="muted small">' + o.sub + '</div>' + (o.pre || '') +
       '<div class="qlabel">' + o.label + '</div><div class="choices" id="xchoices">' +
       o.items.concat([o.other]).map(function (t) {
         return '<label class="choice"><input type="radio" name="xr" value="' + esc(t) + '"' + (t === o.other ? ' data-other="1"' : '') + '><span>' + esc(t) + '</span></label>';
       }).join('') + '</div><div id="xOtherWrap" class="hidden"><textarea id="xOther" placeholder="請寫下原因"></textarea></div>' +
       (o.extra || '') +
-      '<div class="foot"><button class="btn" data-close>取消</button><button class="btn danger" id="xOk" disabled>' + o.ok + '</button></div>');
+      '<div class="foot"><button class="btn" data-close>取消</button><button class="btn ' + (o.okClass || 'danger') + '" id="xOk" disabled>' + o.ok + '</button></div>');
     var okb = document.getElementById('xOk'), other = document.getElementById('xOther'), ow = document.getElementById('xOtherWrap');
     function val() {
       var x = document.querySelector('input[name=xr]:checked');
@@ -907,6 +953,7 @@
     var cs = S.data.cases;
     var pend = {};
     S.data.changes.forEach(function (h) { if (h.status === '待審') pend[h.caseId] = h; });
+    (S.data.visits || []).forEach(function (v) { if (v.kind === '補登' && v.status === '待核准') pend[v.caseId] = pend[v.caseId] || v; });
     return {
       '待回覆': cs.filter(function (c) { return c.status === '待回覆'; }),
       '待服務': cs.filter(function (c) { return c.status === '待服務'; }),
@@ -1006,6 +1053,8 @@
       var odv = overdueVisits(c).length, lv = remindLevel(c);
       cls = odv || lv === 2 ? 'bad' : (lv === 1 ? 'warn' : (c.status === '服務中' ? 'ok' : ''));
       h += visitList(c, true);
+      var pbf = pendingBackfills(c).length;
+      if (pbf) { cls = 'warn'; h += '<div class="note warn">老師補登了 ' + pbf + ' 次已服務紀錄，請核准或退回。核准後，提醒和預約限制會用新的日期重新計算。</div>'; }
       if (odv) h += '<div class="note bad">有 ' + odv + ' 次服務日已過，老師還沒回報完成</div>';
       h += remindNote(c);
       if (c.status === '已結案') h += '<div class="note">結案原因：' + esc(c.closeReason) + '<br><span class="muted small">' + esc(c.closedBy) + '．' + esc((c.closedAt || '').slice(0, 16)) + '</span></div>';
@@ -1233,10 +1282,11 @@
     h += '<div><label for="set_closeSystem">結案後提醒老師登打的系統名稱</label><input id="set_closeSystem" type="text" maxlength="30" value="' + esc(st.closeSystem) + '"></div>';
     h += '<div><label for="set_cityKey">區域含這些字時，個案姓名用<span class="city">綠色</span>標示（多個用逗號分開，空白就不標）</label><input id="set_cityKey" type="text" maxlength="30" value="' + esc(st.cityKey || '') + '"></div>';
     h += '</div><button class="btn primary" style="margin-top:8px" data-a="saveSet2">儲存</button></div>';
-    ['服務碼別', '區域', '超過7天原因', '結案原因', '異常通報原因'].forEach(function (cat) {
+    ['服務碼別', '區域', '超過7天原因', '結案原因', '異常通報原因', '補登原因'].forEach(function (cat) {
       var hint = cat === '超過7天原因' ? '老師選到第 ' + (rules().normal + 1) + ' 天以後時的常用原因，一行一個。「其他」會自動排在最後，不用寫。全部清空會恢復預設。' :
         (cat === '結案原因' ? '老師結案時的原因，一行一個。「其它」會自動排在最後（選其它要自己寫），不用寫。全部清空會恢復預設。' :
-        (cat === '異常通報原因' ? '老師按「異常通報」時的原因，一行一個。「其他」會自動排在最後（選其他要自己寫），不用寫。全部清空會恢復預設。' : '一行一個，順序就是下拉選單的順序'));
+        (cat === '補登原因' ? '老師補登已服務紀錄時的原因，一行一個。「其他」會自動排在最後（選其他要自己寫），不用寫。全部清空會恢復預設。' :
+        (cat === '異常通報原因' ? '老師按「異常通報」時的原因，一行一個。「其他」會自動排在最後（選其他要自己寫），不用寫。全部清空會恢復預設。' : '一行一個，順序就是下拉選單的順序')));
       var label = cat === '超過7天原因' ? overLabel() : cat;
       h += '<div class="form" style="margin-bottom:12px"><b>' + label + '</b><div class="muted small">' + hint + '</div>' +
         '<textarea data-cat="' + cat + '" style="min-height:140px">' + esc((o[cat] || []).join('\n')) + '</textarea>' +
@@ -1385,7 +1435,32 @@
       case 'book': bookPicker(c); break;
       case 'vmove': bookPicker(c, vv); break;
       case 'vcancel':
-        if (confirm('確定取消 ' + full(vv.date) + ' 的服務？')) act('cancelVisit', { visitId: vv.id }, '已取消', true);
+        if (vv.status === '待核准') { if (confirm('確定撤回 ' + full(vv.date) + ' 的補登？')) act('cancelVisit', { visitId: vv.id }, '已撤回補登', true); }
+        else if (confirm('確定取消 ' + full(vv.date) + ' 的服務？')) act('cancelVisit', { visitId: vv.id }, '已取消', true);
+        break;
+      case 'backfill':
+        var minD = c.dispatchDate;
+        choiceDialog({ title: '補登已服務', sub: esc(c.caseName) + '．' + esc(c.service) + '<br>登記已經去服務、但系統沒有紀錄的日子。送出後要等管理者核准才算數。',
+          label: '補登原因（必選）', items: backfillReasons(), other: '其他', ok: '送出補登', okClass: 'primary',
+          pre: '<label for="bfD">服務日期（必填）</label><input id="bfD" type="date" min="' + minD + '" max="' + today() + '">' }, function (r) {
+          var d = document.getElementById('bfD').value;
+          if (!d) return toast('請選擇服務日期', true);
+          if (d > today()) return toast('補登只能登記今天以前的服務', true);
+          if (d < minD) return toast('服務日期不能早於派案日期', true);
+          var dup = shownVisitsOf(c).filter(function (x) { return x.date === d && x.status !== '已退回'; })[0];
+          if (dup) return toast(dup.status === '已預約' ? '這天已經有預約，請直接按「完成」' : (dup.status === '待核准' ? '這天已經送出補登，等待核准中' : '這天已經有服務紀錄'), true);
+          act('backfillVisit', { caseId: c.id, date: d, reason: r }, '已送出補登，等待核准', true);
+        });
+        break;
+      case 'bfok':
+        var w = ruleCheck(c, vv.date, vv.id);
+        if (confirm('核准「' + c.caseName + '」' + full(vv.date) + ' 的補登？' + (w ? '\n\n注意：' + w : '') + '\n\n核准後，提醒和預約限制會用新的日期重新計算。'))
+          act('reviewBackfill', { visitId: vv.id, approve: true }, '已核准補登', true);
+        break;
+      case 'bfno':
+        reasonDialog('退回補登', esc(c.caseName) + '．' + full(vv.date), '退回原因（必填，老師看得到）', function (r) {
+          act('reviewBackfill', { visitId: vv.id, approve: false, note: r }, '已退回補登', true);
+        });
         break;
       case 'vdone':
         if (vv.kind === '首次' && !isAdmin()) { if (confirm('確認「' + c.caseName + '」已在 ' + full(vv.date) + ' 完成第一次服務？')) act('complete', { caseId: c.id }, '已回報完成', true); }
