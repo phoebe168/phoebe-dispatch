@@ -1,6 +1,13 @@
 (function () {
   'use strict';
 
+  // 頁面最下方顯示版本，方便確認手機是不是已經拿到新版
+  (function () {
+    var m = document.currentScript && /[?&]v=([^&]+)/.exec(document.currentScript.src);
+    var el = document.getElementById('ver');
+    if (el && m) el.textContent = '版本 ' + m[1];
+  })();
+
   // ===== 儲存 =====
   var store = {
     get: function (k, session) { try { return (session ? sessionStorage : localStorage).getItem(k); } catch (e) { return null; } },
@@ -115,16 +122,16 @@
     else { el.textContent = '已儲存'; el.className = 'sync done'; clearTimeout(syncBadge._t); syncBadge._t = setTimeout(function () { el.className = 'sync hidden'; }, 1200); }
   }
   // 使用者正在輸入時不重畫，免得游標跑掉
-  // 搜尋框：注音、倉頡等輸入法選字時不要重畫畫面，選完字（compositionend）才篩選
+  // 搜尋框：只更新下方清單，搜尋框本身不重畫，注音輸入（含 iPhone）才不會被打斷；
+  // 選字中先不篩選，選完字（compositionend）再篩
   function bindSearch(id, key) {
     var el = document.getElementById(id);
     if (!el) return;
     var apply = function () {
+      if (S[key] === el.value) return;
       S[key] = el.value;
-      var pos = el.selectionStart;
-      renderAdmin();
-      var e2 = document.getElementById(id);
-      if (e2) { e2.focus(); e2.setSelectionRange(pos, pos); }
+      var box = document.getElementById(id === 'q' ? 'qlist' : 'cqlist');
+      if (box) box.innerHTML = id === 'q' ? adminCaseList() : clientList();
     };
     el.addEventListener('input', function (e) { if (e.isComposing || el._ime) return; apply(); });
     el.addEventListener('compositionstart', function () { el._ime = true; });
@@ -1026,7 +1033,12 @@
         (k === '全部' || k === '待服務' || (k === '已結案' && !n) ? '' : '<span class="n' + (al ? ' alert' : '') + '">' + n + '</span>') + '</button>';
     });
     h += '</div>';
-    h += '<input id="q" class="search" type="text" placeholder="搜尋個案姓名、編號、老師" value="' + esc(S.q) + '">';
+    h += '<input id="q" class="search" type="search" autocomplete="off" placeholder="搜尋個案姓名、服務期程、案號、老師" value="' + esc(S.q) + '">';
+    return h + '<div id="qlist">' + adminCaseList(g) + '</div>';
+  }
+  function adminCaseList(g) {
+    g = g || adminGroups();
+    var h = '';
     var list = g[S.filter];
     var q = S.q.trim();
     if (q) list = list.filter(function (c) { return [c.caseName, c.caseNo, c.period, c.clientId, c.teacherName, c.service, c.region].join(' ').indexOf(q) >= 0; });
@@ -1232,7 +1244,7 @@
       act('createClient', f, '已新增個案 ' + f.id, true);
     };
   }
-  function clientsView() {
+  function clientsData() {
     var q = (S.cq || '').trim();
     var list = (S.data.clients || []).filter(function (cl) { return !q || [cl.id, cl.name, cl.careNo, cl.period, cl.region].join(' ').indexOf(q) >= 0; });
     list.sort(function (a, b) { return b.id.localeCompare(a.id); });
@@ -1243,8 +1255,17 @@
       count[c.clientId].all++;
       if (['待回覆', '待服務', '服務中'].indexOf(c.status) >= 0) count[c.clientId].open++;
     });
+    return { list: list, count: count };
+  }
+  function clientsView() {
+    var v = clientsData(), list = v.list, count = v.count;
     var h = '<div class="acts" style="margin:0 0 10px"><button class="btn primary" data-a="newClient2">新增個案</button></div>' +
-      '<input id="cq" class="search" type="text" placeholder="搜尋代碼、姓名、服務期程、案號、區域" value="' + esc(S.cq || '') + '">';
+      '<input id="cq" class="search" type="search" autocomplete="off" placeholder="搜尋代碼、姓名、服務期程、案號、區域" value="' + esc(S.cq || '') + '">';
+    return h + '<div id="cqlist">' + clientList(list, count) + '</div>';
+  }
+  function clientList(list, count) {
+    if (!list) { var v = clientsData(); list = v.list; count = v.count; }
+    var h = '';
     if (!list.length) return h + '<div class="empty">沒有個案資料</div>';
     h += '<div class="scroll"><table class="list"><thead><tr><th>代碼</th><th>姓名</th><th>服務期程</th><th>案號</th><th>區域</th><th>進行中／全部派案</th><th></th></tr></thead><tbody>';
     list.forEach(function (cl) {

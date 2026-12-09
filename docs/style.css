@@ -245,3 +245,5 @@ h3 .city, .mcase .city { text-decoration: underline; text-decoration-color: #9fd
 .vnote.bad { color: var(--bad); }
 .vrow.rej .vdate { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 420px) { .vnote { padding-left: 0; } }
+
+.ver { text-align: center; color: #aab3b0; font-size: 12px; padding: 8px 0 24px; }
