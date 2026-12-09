@@ -115,6 +115,21 @@
     else { el.textContent = '已儲存'; el.className = 'sync done'; clearTimeout(syncBadge._t); syncBadge._t = setTimeout(function () { el.className = 'sync hidden'; }, 1200); }
   }
   // 使用者正在輸入時不重畫，免得游標跑掉
+  // 搜尋框：注音、倉頡等輸入法選字時不要重畫畫面，選完字（compositionend）才篩選
+  function bindSearch(id, key) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    var apply = function () {
+      S[key] = el.value;
+      var pos = el.selectionStart;
+      renderAdmin();
+      var e2 = document.getElementById(id);
+      if (e2) { e2.focus(); e2.setSelectionRange(pos, pos); }
+    };
+    el.addEventListener('input', function (e) { if (e.isComposing || el._ime) return; apply(); });
+    el.addEventListener('compositionstart', function () { el._ime = true; });
+    el.addEventListener('compositionend', function () { el._ime = false; apply(); });
+  }
   function safeRender() {
     var a = document.activeElement;
     if (a && $app.contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) { S.dirty = true; return; }
@@ -982,7 +997,7 @@
     if (S.nav === '建立派案') bindCaseForm(null);
     if (S.nav === '個案') {
       var cq = document.getElementById('cq');
-      if (cq) cq.oninput = function () { S.cq = cq.value; var pos = cq.selectionStart; renderAdmin(); var c2 = document.getElementById('cq'); c2.focus(); c2.setSelectionRange(pos, pos); };
+      bindSearch('cq', 'cq');
     }
     // 打開「已結案」時，把未讀的標成已讀（這次瀏覽仍顯示「新」）
     if (S.nav === '派案' && S.filter === '已結案') {
@@ -995,7 +1010,7 @@
     }
     if (S.nav === '派案') {
       var q = document.getElementById('q');
-      if (q) q.oninput = function () { S.q = q.value; var pos = q.selectionStart; renderAdmin(); var q2 = document.getElementById('q'); q2.focus(); q2.setSelectionRange(pos, pos); };
+      bindSearch('q', 'q');
     }
   }
 
