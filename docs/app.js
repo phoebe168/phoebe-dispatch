@@ -266,6 +266,11 @@
   function cancelBookedLocal(d, caseId) {
     (d.visits || []).forEach(function (v) { if (v.caseId === caseId && v.status === '已預約') v.status = '已取消'; });
   }
+  function groupLocal(d, c) {
+    var act = ['待回覆', '待服務', '服務中', '無法服務'];
+    if (!c.clientId) return [c];
+    return d.cases.concat(d.peers || []).filter(function (x) { return x.clientId === c.clientId && x.service === c.service && act.indexOf(x.status) >= 0; });
+  }
   function legacyLocal(d, c, last) {
     c.status = '服務中'; c.legacy = 'Y'; c.updatedAt = nowStr();
     newVisitLocal(d, c, last, '舊案');
@@ -290,8 +295,12 @@
       if (v.kind === '首次') { var c = cById(d, v.caseId); c.status = '服務中'; c.doneAt = nowStr(); }
     },
     closeCase: function (d, p) {
-      var c = cById(d, p.caseId); voidPend(d, c.id); cancelBookedLocal(d, c.id);
-      c.status = '已結案'; c.closeReason = p.reason; c.closedAt = nowStr(); c.closedBy = d.user.name; c.closeSeen = ''; c.updatedAt = nowStr();
+      var c = cById(d, p.caseId);
+      groupLocal(d, c).forEach(function (x) {
+        voidPend(d, x.id); cancelBookedLocal(d, x.id);
+        x.status = '已結案'; x.closeReason = p.reason; x.closedAt = nowStr(); x.closedBy = d.user.name;
+        x.closeSeen = x.id === c.id ? '' : 'Y'; x.closeGroup = c.id; x.updatedAt = nowStr();
+      });
     },
     seeClosed: function (d, p) { p.caseIds.forEach(function (id) { var c = cById(d, id); if (c) c.closeSeen = 'Y'; }); },
     createClient: function (d, p) {
@@ -346,9 +355,10 @@
       c.reassignCount = String(Number(c.reassignCount || 0) + 1); c.updatedAt = nowStr();
     },
     cancelCase: function (d, p) {
-      var c = cById(d, p.caseId); voidPend(d, c.id); cancelBookedLocal(d, c.id);
+      var c = cById(d, p.caseId);
+      var list = p.notified ? groupLocal(d, c) : [c];
+      list.forEach(function (x) { voidPend(d, x.id); cancelBookedLocal(d, x.id); x.status = '已取消'; x.cancelReason = p.reason; x.updatedAt = nowStr(); });
       if (p.notified) { c.notified = 'Y'; c.notifiedAt = nowStr(); c.notifiedBy = d.user.name; }
-      c.status = '已取消'; c.cancelReason = p.reason; c.updatedAt = nowStr();
     },
     markNotified: function (d, p) {
       var c = cById(d, p.caseId);
@@ -506,20 +516,76 @@
   function upcomingOf(c) { return visitsOf(c).filter(function (v) { return v.status === '已預約'; }); }
   function lastDoneOf(c) { var x = visitsOf(c).filter(function (v) { return v.status === '已完成'; }); return x.length ? x[x.length - 1].date : ''; }
   function findVisit(id) { return (S.data.visits || []).filter(function (v) { return v.id === id; })[0]; }
-  // 0：正常　1：快到提醒天數（黃）　2：已超過（紅）
+  // ===== 以「個案 + 服務碼別」為一組 =====
+  // 一組 = 同個案、同服務碼別，還沒結案或取消的派案；整組結案後再派，就是新的一輪
+  var ACTIVE = ['待回覆', '待服務', '服務中', '無法服務'];
+  function allCases() { return S.data.cases.concat(S.data.peers || []); }
+  function groupOf(c) {
+    if (!c.clientId) return [c];
+    if (ACTIVE.indexOf(c.status) >= 0) return allCases().filter(function (x) { return x.clientId === c.clientId && x.service === c.service && ACTIVE.indexOf(x.status) >= 0; });
+    if (c.status === '已結案' && c.closeGroup) return allCases().filter(function (x) { return x.closeGroup === c.closeGroup; });
+    return [c];
+  }
+  function peersOf(c) { return groupOf(c).filter(function (x) { return x.id !== c.id; }); }
+  function groupVisits(g) {
+    var ids = {};
+    g.forEach(function (x) { ids[x.id] = 1; });
+    return liveVisits().filter(function (v) { return ids[v.caseId]; }).sort(function (a, b) { return a.date.localeCompare(b.date); });
+  }
+  function groupBooked(c) { return groupVisits(groupOf(c)).filter(function (v) { return v.status === '已預約'; }); }
+  function groupLastDone(c) {
+    var x = groupVisits(groupOf(c)).filter(function (v) { return v.status === '已完成'; });
+    return x.length ? x[x.length - 1] : null;
+  }
+  // 同組其他老師已經排了服務（或有舊案）：這筆只是加入一起服務，不受第一次服務的天數限制
+  function otherStarted(c) {
+    var o = peersOf(c);
+    return o.some(function (x) { return x.legacy === 'Y'; }) || groupVisits(o).length > 0;
+  }
+  // 0：正常　1：快到提醒天數（黃）　2：已超過（紅）；整組一起看，任何老師有約或去過都算
   function remindLevel(c) {
-    if (c.status !== '服務中' || upcomingOf(c).length) return 0;
-    var last = lastDoneOf(c); if (!last) return 0;
-    var n = diff(last, today()), r = settings().remindDays;
+    if (c.status !== '服務中' || groupBooked(c).length) return 0;
+    var last = groupLastDone(c); if (!last) return 0;
+    var n = diff(last.date, today()), r = settings().remindDays;
     return n >= r ? 2 : (n >= r - 7 ? 1 : 0);
   }
+  // 同組多位老師時，美英的清單只列一筆（代表）
+  function groupRep(c, list) {
+    var g = groupOf(c).filter(function (x) { return list.indexOf(x) >= 0; }).sort(function (a, b) { return a.id.localeCompare(b.id); });
+    return !g.length || g[0].id === c.id;
+  }
+  function groupWideReason(c) { return ((S.data.options || {})['整組異常原因'] || []).indexOf(c.cannotReason) >= 0; }
+  function allCannot(c) { return groupOf(c).every(function (x) { return x.status === '無法服務'; }); }
+  // 個案無法服務：整組都不行，或原因會影響整組，才需要美英處理；其他只是知會
+  function cannotPending(c) { return c.status === '無法服務' && (groupWideReason(c) || allCannot(c)); }
   function overdueVisits(c) { return c.status === '服務中' ? upcomingOf(c).filter(function (v) { return v.date < today(); }) : []; }
   function overdueUnreported(c) { return (c.status === '待服務' && c.firstDate && c.firstDate < today()) || overdueVisits(c).length > 0; }
   // 個案無法服務、協調不成、已通報並取消
   function failedCase(c) { return c.status === '已取消' && !!c.cannotReason && c.notified === 'Y'; }
-  // 異常通報分頁中還沒處理完的：逾 7 天未通報、個案無法服務尚未處理
-  function abnormalPending(c) { return c.status === '無法服務' || (inReport(c) && c.notified !== 'Y'); }
-  function inReport(c) { return !!c.firstDate && Number(c.day) > rules().normal && ['待回覆', '無法服務', '已取消'].indexOf(c.status) < 0; }
+  // 異常通報分頁中還沒處理完的：逾 7 天未通報、個案無法服務需要處理
+  // 同組好幾位老師都回報無法服務，只算一件
+  function pendingAbnormalCount(list) {
+    var seen = {}, n = 0;
+    list.filter(abnormalPending).forEach(function (c) {
+      if (c.status !== '無法服務') { n++; return; }
+      var k = c.clientId + '|' + c.service;
+      if (!seen[k]) { seen[k] = 1; n++; }
+    });
+    return n;
+  }
+  function abnormalPending(c) { return cannotPending(c) || (inReport(c) && c.notified !== 'Y'); }
+  // 逾 7 天：看整組第一次服務是哪天，由最早回覆的那位老師的派案代表通報
+  function inReport(c) {
+    if (!c.firstDate || ['待回覆', '無法服務', '已取消'].indexOf(c.status) >= 0) return false;
+    var g = groupOf(c);
+    if (g.some(function (x) { return x.legacy === 'Y'; })) return false;
+    var owners = g.filter(function (x) { return x.firstDate; }).sort(function (a, b) {
+      return String(a.repliedAt || '').localeCompare(String(b.repliedAt || '')) || a.id.localeCompare(b.id);
+    });
+    if (!owners.length || owners[0].id !== c.id) return false;
+    var gv = groupVisits(g), first = gv.length ? gv[0].date : c.firstDate;
+    return diff(c.dispatchDate, first) > rules().normal;
+  }
   function ruleCheck(c, date, excludeId) {
     if (!c.clientId) return '';
     var st = settings();
@@ -661,8 +727,19 @@
   function remindNote(c) {
     var lv = remindLevel(c);
     if (!lv) return '';
-    return '<div class="note ' + (lv === 2 ? 'bad' : 'warn') + '">最後一次服務是 ' + md(lastDoneOf(c)) + '，已經 ' + diff(lastDoneOf(c), today()) +
-      ' 天沒有預約下一次服務' + (lv === 2 ? '' : '（' + settings().remindDays + ' 天會變紅色提醒）') + '</div>';
+    var last = groupLastDone(c), many = peersOf(c).length > 0;
+    return '<div class="note ' + (lv === 2 ? 'bad' : 'warn') + '">' + (many ? '這位個案的 ' + esc(c.service) + ' ' : '') + '最後一次服務是 ' + md(last.date) +
+      (many ? '（' + esc(last.teacherName) + ' 老師）' : '') + '，已經 ' + diff(last.date, today()) +
+      ' 天沒有' + (many ? '老師' : '') + '預約下一次服務' + (lv === 2 ? '' : '（' + settings().remindDays + ' 天會變紅色提醒）') + '</div>';
+  }
+  // 共同服務的老師
+  function peersNote(c) {
+    var o = peersOf(c);
+    if (c.status === '已結案' || !o.length) return '';
+    return '<div class="peers">共同服務：' + o.map(function (x) {
+      var st = x.status === '無法服務' ? '<span class="bad">無法服務' + (x.cannotReason ? '：' + esc(x.cannotReason) : '') + '</span>' : esc(x.status);
+      return esc(x.teacherName) + ' 老師（' + st + '）';
+    }).join('、') + '</div>';
   }
 
   function caseHead(c, showTeacher) {
@@ -673,6 +750,7 @@
     var showDay = c.status === '待回覆' || c.status === '無法服務';
     h += '<div class="row">派案日 ' + full(c.dispatchDate) + (showDay ? '　<span class="muted small">今天是第 ' + elapsed(c) + ' 天</span>' : '') + '</div>';
     if (c.note) h += '<div class="note">備註：' + esc(c.note) + '</div>';
+    h += peersNote(c);
     return h;
   }
 
@@ -688,7 +766,7 @@
     groups['待回覆'].sort(function (a, b) { return a.dispatchDate.localeCompare(b.dispatchDate); });
     groups['待服務'].sort(function (a, b) { return a.firstDate.localeCompare(b.firstDate); });
     // 服務中：需要處理的排前面，其餘按下一次服務日
-    var nextOf = function (c) { var u = upcomingOf(c); return u.length ? u[0].date : '9999'; };
+    var nextOf = function (c) { var u = groupBooked(c); return u.length ? u[0].date : '9999'; };
     var needs = function (c) { return remindLevel(c) * 10 + (overdueVisits(c).length ? 30 : 0); };
     groups['服務中'].sort(function (a, b) { return needs(b) - needs(a) || nextOf(a).localeCompare(nextOf(b)); });
     groups['已結束'].sort(function (a, b) { return (b.updatedAt || '').localeCompare(a.updatedAt || ''); });
@@ -742,21 +820,22 @@
           '<button class="btn danger" data-a="close" data-id="' + c.id + '">結案</button></div>';
       }
     } else if (c.status === '服務中') {
-      var lv = remindLevel(c), odv = overdueVisits(c).length, up = upcomingOf(c).length, mx = settings().maxAhead;
+      var lv = remindLevel(c), odv = overdueVisits(c).length, up = groupBooked(c).length, mx = settings().maxAhead;
       cls = odv || lv === 2 ? 'bad' : (lv === 1 ? 'warn' : 'ok');
       h += caseHead(c);
       h += visitList(c, false);
       if (odv) h += '<div class="note bad">有 ' + odv + ' 次服務日已過還沒回報，請按「完成」；沒去服務的話請改時間或取消。</div>';
       h += remindNote(c);
       h += '<div class="acts">' +
-        '<button class="btn primary" data-a="book" data-id="' + c.id + '"' + (up >= mx ? ' disabled' : '') + '>預約下一次（已約 ' + up + '/' + mx + '）</button>' +
+        '<button class="btn primary" data-a="book" data-id="' + c.id + '"' + (up >= mx ? ' disabled' : '') + '>預約下一次（' + (peersOf(c).length ? '全組' : '') + '已約 ' + up + '/' + mx + '）</button>' +
         '<button class="btn" data-a="backfill" data-id="' + c.id + '">補登已服務</button>' +
         '<button class="btn danger" data-a="close" data-id="' + c.id + '">結案</button></div>';
     } else {
       h += caseHead(c);
       if (c.status === '已結案') {
         h += visitList(c, false);
-        h += '<div class="note">已結案：' + esc(c.closeReason) + '<br><span class="muted small">' + esc((c.closedAt || '').slice(0, 16)) + '</span></div>';
+        h += '<div class="note">已結案：' + esc(c.closeReason) + '<br><span class="muted small">' + esc((c.closedAt || '').slice(0, 16)) +
+          (c.closedBy && c.closedBy !== S.data.user.name ? '．由 ' + esc(c.closedBy) + ' 老師結案' : '') + '</span></div>';
       } else h += '<div class="note">已異常通報：' + esc(c.cannotReason) + '<br><span class="muted small">已通報管理者處理</span></div>';
     }
     return '<div class="card ' + cls + '">' + h + '</div>';
@@ -764,6 +843,8 @@
 
   // 日期選擇視窗（回覆與異動共用）
   function datePicker(c, mode) {
+    // 同組已經有老師在服務：加入一起服務，改用一般預約月曆
+    if (otherStarted(c)) return bookPicker(c, mode === 'change' ? firstVisitOf(S.data, c.id) : null, mode);
     var r = rules();
     var start = Math.max(0, elapsed(c));
     var opts = '';
@@ -845,7 +926,8 @@
   }
 
   // ===== 後續服務：預約／改時間的月曆 =====
-  function bookPicker(c, v) {
+  // mode：不給＝預約／改後續服務；'reply'、'change'＝加入一起服務的老師回覆或改第一次服務日
+  function bookPicker(c, v, mode) {
     var r = rules(), st = settings(), t0 = today(), end = addDays(t0, r.range || 120);
     var month = (v ? v.date : t0).slice(0, 7), picked = null;
     var mine = {}, others = {};
@@ -870,8 +952,12 @@
       }
       return h + '</div>';
     }
-    openModal('<h2>' + (v ? '改服務時間' : '預約下一次服務') + '</h2><div class="muted small">' + esc(c.caseName) + '．' + esc(c.service) +
+    var title = mode === 'reply' ? '回覆首次服務日' : (mode === 'change' ? '申請改首次服務日' : (v ? '改服務時間' : '預約下一次服務'));
+    openModal('<h2>' + title + '</h2><div class="muted small">' + esc(c.caseName) + '．' + esc(c.service) +
       (v ? '．原本 ' + full(v.date) : '') + '</div>' +
+      (mode ? '<div class="note" style="margin-top:8px">' + esc(peersOf(c).map(function (x) { return x.teacherName; }).join('、')) +
+        ' 老師已經在服務這位個案，你是加入一起服務，照一般預約規則選日期就好，不受派案後 ' + rules().max + ' 天的限制。' +
+        (mode === 'change' ? '改時間仍需管理者核准。' : '') + '</div>' : '') +
       '<div class="small" style="margin:8px 0">同一服務碼別要間隔 ' + st.gapDays + ' 天以上、每月最多 ' + st.monthCap + ' 次（所有老師一起算）。灰色日期不能選，點一下可以看原因。</div>' +
       '<div class="calkey"><span><i class="k mine">●</i>這個個案已排的服務</span><span><i class="k other">姓</i>其他老師的預約（標老師的姓）</span></div>' +
       '<div id="calbox">' + grid() + '</div><div id="whyBox" class="note bad hidden"></div>' +
@@ -884,9 +970,17 @@
       if (b.getAttribute('data-why')) { wb.textContent = '這天不能選：' + b.getAttribute('data-why'); wb.classList.remove('hidden'); return; }
       wb.classList.add('hidden');
       picked = b.getAttribute('data-date'); box.innerHTML = grid();
-      ok.disabled = false; ok.textContent = (v ? '改到 ' : '預約 ') + md(picked);
+      ok.disabled = false; ok.textContent = (mode === 'reply' ? '回覆 ' : (v ? '改到 ' : '預約 ')) + md(picked);
     });
     ok.onclick = function () {
+      if (mode === 'reply') { act('reply', { caseId: c.id, date: picked, reason: '' }, '已回覆首次服務日', true); return; }
+      if (mode === 'change') {
+        var d = picked;
+        reasonDialog('申請改首次服務日', esc(c.caseName) + '．' + full(c.firstDate) + ' → ' + full(d), '異動原因（必填）', function (r) {
+          act('requestChange', { caseId: c.id, date: d, reason: r }, '已送出異動申請，等待管理者核准', true);
+        });
+        return;
+      }
       if (v) act('moveVisit', { visitId: v.id, date: picked }, '已改到 ' + md(picked), true);
       else act('bookVisit', { caseId: c.id, date: picked }, '已預約 ' + md(picked), true);
     };
@@ -923,8 +1017,9 @@
 
   // ===== 結案 =====
   function closeDialog(c) {
-    var n = upcomingOf(c).length;
+    var n = groupBooked(c).length, co = peersOf(c).map(function (x) { return x.teacherName; });
     openModal('<h2>結案</h2><div class="muted small">' + esc(c.caseName) + '．' + esc(c.service) + '</div>' +
+      (co.length ? '<div class="alertbox">這位個案的 ' + esc(c.service) + ' 會整組結案，' + esc(co.join('、')) + ' 老師的派案也會一起結案。</div>' : '') +
       '<div class="qlabel">結案原因（必選）</div><div class="choices" id="cchoices">' +
       closeReasons().concat(['其它']).map(function (t) {
         return '<label class="choice"><input type="radio" name="cr" value="' + esc(t) + '"' + (t === '其它' ? ' data-other="1"' : '') + '><span>' + esc(t) + '</span></label>';
@@ -980,11 +1075,11 @@
       '待回覆': cs.filter(function (c) { return c.status === '待回覆'; }),
       '待服務': cs.filter(function (c) { return c.status === '待服務'; }),
       '服務中': cs.filter(function (c) { return c.status === '服務中'; }),
-      '未約提醒': cs.filter(function (c) { return remindLevel(c) > 0; }),
+      '未約提醒': (function () { var l = cs.filter(function (c) { return remindLevel(c) > 0; }); return l.filter(function (c) { return groupRep(c, l); }); })(),
       '異動待審': cs.filter(function (c) { return pend[c.id]; }),
       '異常通報': cs.filter(function (c) { return inReport(c) || c.status === '無法服務' || failedCase(c); }),
       '逾期未回報': cs.filter(overdueUnreported),
-      '已結案': cs.filter(function (c) { return c.status === '已結案'; }),
+      '已結案': cs.filter(function (c) { return c.status === '已結案' && (!c.closeGroup || c.closeGroup === c.id); }),
       '全部': cs.slice()
     };
   }
@@ -1026,7 +1121,7 @@
     var alertTabs = { '待回覆': 1, '異動待審': 1, '異常通報': 1, '逾期未回報': 1, '未約提醒': 1, '已結案': 1 };
     var h = '<div class="tabs">';
     Object.keys(g).forEach(function (k) {
-      var n = k === '異常通報' ? g[k].filter(abnormalPending).length :
+      var n = k === '異常通報' ? pendingAbnormalCount(g[k]) :
         (k === '已結案' ? g[k].filter(function (c) { return c.closeSeen !== 'Y'; }).length : g[k].length);
       var al = alertTabs[k] && n > 0;
       h += '<button class="tab' + (S.filter === k ? ' on' : '') + '" data-filter="' + k + '">' + k +
@@ -1047,7 +1142,7 @@
       '待回覆': function (a, b) { return a.dispatchDate.localeCompare(b.dispatchDate); },
       '待服務': function (a, b) { return a.firstDate.localeCompare(b.firstDate); },
       '逾期未回報': function (a, b) { return a.firstDate.localeCompare(b.firstDate); },
-      '未約提醒': function (a, b) { return lastDoneOf(a).localeCompare(lastDoneOf(b)); },
+      '未約提醒': function (a, b) { return ((groupLastDone(a) || {}).date || '').localeCompare((groupLastDone(b) || {}).date || ''); },
       '已結案': function (a, b) { return (b.closedAt || '').localeCompare(a.closedAt || ''); },
       '異常通報': function (a, b) { return abnormalPending(b) - abnormalPending(a) || (b.updatedAt || '').localeCompare(a.updatedAt || ''); }
     };
@@ -1084,7 +1179,11 @@
       if (pbf) { cls = 'warn'; h += '<div class="note warn">老師補登了 ' + pbf + ' 次已服務紀錄，請核准或退回。核准後，提醒和預約限制會用新的日期重新計算。</div>'; }
       if (odv) h += '<div class="note bad">有 ' + odv + ' 次服務日已過，老師還沒回報完成</div>';
       h += remindNote(c);
-      if (c.status === '已結案') h += '<div class="note">結案原因：' + esc(c.closeReason) + '<br><span class="muted small">' + esc(c.closedBy) + '．' + esc((c.closedAt || '').slice(0, 16)) + '</span></div>';
+      if (c.status === '已結案') {
+        var co = groupOf(c).filter(function (x) { return x.id !== c.id; }).map(function (x) { return x.teacherName; });
+        h += '<div class="note">結案原因：' + esc(c.closeReason) + '<br><span class="muted small">' + esc(c.closedBy) + '．' + esc((c.closedAt || '').slice(0, 16)) +
+          (co.length ? '<br>一併結案：' + esc(co.join('、')) + ' 老師' : '') + '</span></div>';
+      }
       else acts.push('edit', 'cancel');
       if (inReport(c)) {
         h += '<div class="row"><label class="check"><input type="checkbox" data-a="notify" data-id="' + c.id + '"' + (c.notified === 'Y' ? ' checked' : '') + '> 已完成通報（首次服務第 ' + c.day + ' 天）</label></div>';
@@ -1110,10 +1209,19 @@
         acts.push('copy');
       }
     } else if (c.status === '無法服務') {
-      cls = 'bad';
-      h += '<div class="note bad">老師異常通報：' + esc(c.cannotReason) + '<br><span class="muted small">' + esc(c.cannotAt) + '</span></div>' +
-        '<div class="muted small" style="margin-top:6px">請先和家屬、老師協調。協調成功就改派（可以派回原老師）；協調不成，完成通報後取消。</div>';
-      acts.push('okReassign', 'failCancel', 'copyAb', 'edit');
+      var others = peersOf(c).filter(function (x) { return x.status !== '無法服務'; }).map(function (x) { return x.teacherName; });
+      if (cannotPending(c)) {
+        cls = 'bad';
+        h += '<div class="note bad">老師異常通報：' + esc(c.cannotReason) + '<br><span class="muted small">' + esc(c.cannotAt) + '</span></div>' +
+          (others.length ? '<div class="note bad">這個原因會影響整組，' + esc(others.join('、')) + ' 老師也可能無法服務</div>' :
+            (peersOf(c).length ? '<div class="note bad">同組所有老師都回報無法服務</div>' : '')) +
+          '<div class="muted small" style="margin-top:6px">請先和家屬、老師協調。協調成功就改派（可以派回原老師）；協調不成，完成通報後取消' + (peersOf(c).length ? '，同組的派案會一起取消' : '') + '。</div>';
+        acts.push('okReassign', 'failCancel', 'copyAb', 'edit');
+      } else {
+        h += '<div class="note">老師異常通報：' + esc(c.cannotReason) + '　<span class="tag gray">知會</span><br><span class="muted small">' + esc(c.cannotAt) + '</span></div>' +
+          '<div class="muted small" style="margin-top:6px">' + esc(others.join('、')) + ' 老師仍在服務，不需處理。想再補一位老師就改派；不用補人就按「不需改派」結束這筆。</div>';
+        acts.push('reassign', 'noNeed', 'edit');
+      }
     } else if (c.status === '已取消') {
       if (failedCase(c)) h += '<div class="note">老師異常通報：' + esc(c.cannotReason) + '</div>';
       h += '<div class="note">取消原因：' + esc(c.cancelReason) +
@@ -1123,7 +1231,7 @@
     var labels = {
       approve: ['primary', '核准'], reject: ['danger', '駁回'], complete: ['ok', '代為回報完成'],
       reassign: ['', '改派'], edit: ['', '修改'], cancel: ['danger', '取消派案'], copy: ['', '複製通報資料'],
-      okReassign: ['primary', '協調成功：改派'], toLegacy: ['', '轉為舊案'], failCancel: ['danger', '協調不成：通報並取消'], copyAb: ['', '複製通報資料']
+      okReassign: ['primary', '協調成功：改派'], noNeed: ['', '不需改派'], toLegacy: ['', '轉為舊案'], failCancel: ['danger', '協調不成：通報並取消'], copyAb: ['', '複製通報資料']
     };
     if (acts.length) {
       h += '<div class="acts">' + acts.map(function (a) {
@@ -1318,11 +1426,12 @@
     h += '<div><label for="set_closeSystem">結案後提醒老師登打的系統名稱</label><input id="set_closeSystem" type="text" maxlength="30" value="' + esc(st.closeSystem) + '"></div>';
     h += '<div><label for="set_cityKey">區域含這些字時，個案姓名用<span class="city">綠色</span>標示（多個用逗號分開，空白就不標）</label><input id="set_cityKey" type="text" maxlength="30" value="' + esc(st.cityKey || '') + '"></div>';
     h += '</div><button class="btn primary" style="margin-top:8px" data-a="saveSet2">儲存</button></div>';
-    ['服務碼別', '區域', '超過7天原因', '結案原因', '異常通報原因', '補登原因'].forEach(function (cat) {
+    ['服務碼別', '區域', '超過7天原因', '結案原因', '異常通報原因', '整組異常原因', '補登原因'].forEach(function (cat) {
       var hint = cat === '超過7天原因' ? '老師選到第 ' + (rules().normal + 1) + ' 天以後時的常用原因，一行一個。「其他」會自動排在最後，不用寫。全部清空會恢復預設。' :
         (cat === '結案原因' ? '老師結案時的原因，一行一個。「其它」會自動排在最後（選其它要自己寫），不用寫。全部清空會恢復預設。' :
+        (cat === '整組異常原因' ? '老師用這些原因回報無法服務時，代表整個個案都不行（例如家屬不想參加），同組其他老師還在也要馬上處理。名稱要和上面的異常通報原因一模一樣，一行一個。清空就代表沒有這類原因。' :
         (cat === '補登原因' ? '老師補登已服務紀錄時的原因，一行一個。「其他」會自動排在最後（選其他要自己寫），不用寫。全部清空會恢復預設。' :
-        (cat === '異常通報原因' ? '老師按「異常通報」時的原因，一行一個。「其他」會自動排在最後（選其他要自己寫），不用寫。全部清空會恢復預設。' : '一行一個，順序就是下拉選單的順序')));
+        (cat === '異常通報原因' ? '老師按「異常通報」時的原因，一行一個。「其他」會自動排在最後（選其他要自己寫），不用寫。全部清空會恢復預設。' : '一行一個，順序就是下拉選單的順序'))));
       var label = cat === '超過7天原因' ? overLabel() : cat;
       h += '<div class="form" style="margin-bottom:12px"><b>' + label + '</b><div class="muted small">' + hint + '</div>' +
         '<textarea data-cat="' + cat + '" style="min-height:140px">' + esc((o[cat] || []).join('\n')) + '</textarea>' +
@@ -1411,8 +1520,12 @@
         var val = !(c.notified === 'Y');
         act('markNotified', { caseId: c.id, value: val }, val ? '已標記為已通報' : '已取消標記', true);
         break;
+      case 'noNeed':
+        if (confirm('「' + c.caseName + '」' + c.teacherName + ' 老師這筆不改派，由共同服務的老師繼續服務？')) act('cancelCase', { caseId: c.id, reason: '由共同服務的老師繼續服務' }, '已結束這筆派案', true);
+        break;
       case 'failCancel':
         openModal('<h2>協調不成：通報並取消</h2><div class="muted small">' + esc(c.caseName) + '．' + esc(c.service) + '．老師通報：' + esc(c.cannotReason) + '</div>' +
+          (peersOf(c).length ? '<div class="alertbox">同組 ' + esc(peersOf(c).map(function (x) { return x.teacherName; }).join('、')) + ' 老師的派案也會一起取消。</div>' : '') +
           '<label for="fcR">取消原因（必填）</label><textarea id="fcR">' + esc('協調不成：' + c.cannotReason) + '</textarea>' +
           '<label class="check" style="margin-top:10px"><input type="checkbox" id="fcN"> 我已完成異常通報</label>' +
           '<div class="foot"><button class="btn" data-close>返回</button><button class="btn danger" id="fcOk" disabled>取消派案</button></div>');
