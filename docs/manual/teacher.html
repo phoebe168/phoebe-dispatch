@@ -69,7 +69,7 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 <nav class="toc"><details open><summary>目錄</summary><ul><li class="l2"><a href="#s1">開始之前</a></li><li class="l2"><a href="#s2">第一部分　快速指引</a></li><li class="l2"><a href="#s3">第二部分　完整說明</a></li><li class="l3"><a href="#s4">1. 登入與畫面</a></li><li class="l3"><a href="#s5">2. 日期規則</a></li><li class="l3"><a href="#s6">3. 回覆第一次服務日</a></li><li class="l3"><a href="#s7">4. 日期超過第 7 天</a></li><li class="l3"><a href="#s8">5. 待服務的派案</a></li><li class="l3"><a href="#s9">6. 申請改第一次服務日</a></li><li class="l3"><a href="#s10">7. 等待審核與被駁回</a></li><li class="l3"><a href="#s11">8. 回報第一次服務完成</a></li><li class="l3"><a href="#s12">9. 服務中</a></li><li class="l3"><a href="#s13">10. 預約下一次服務</a></li><li class="l3"><a href="#s14">11. 沒有約下一次的提醒</a></li><li class="l3"><a href="#s15">12. 補登已服務</a></li><li class="l3"><a href="#s16">13. 結案</a></li><li class="l3"><a href="#s17">14. 異常通報</a></li><li class="l3"><a href="#s18">15. 行事曆</a></li><li class="l3"><a href="#s19">16. 已結束</a></li><li class="l3"><a href="#s20">17. 改 PIN 與登出</a></li><li class="l3"><a href="#s21">18. 常見問題</a></li></ul></details></nav>
 <main>
 <h1>phoebe 派案追蹤 老師操作手冊</h1>
-<div class="updated">更新日期：2026/12/05</div>
+<div class="updated">更新日期：2026/12/10</div>
 <h2 id="s1">開始之前</h2>
 <p>這本手冊給接 phoebe 派案的老師使用。收到派案後，在這裡回覆第一次服務的日期；第一次服務完成後，後續的每次服務也在這裡預約、回報，最後在這裡結案。用手機就能完成所有操作。</p>
 <ul>
@@ -176,6 +176,7 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 <li><strong>行事曆</strong>：用月曆看自己每天的服務。</li>
 </ul>
 <p>個案姓名是綠色的，代表個案在新竹市；黑色是新竹縣。姓名後面的灰字是服務期程。</p>
+<p>同一位個案的同一個服務碼別，有時會派給好幾位老師一起服務。卡片上會出現「共同服務：李大華 老師（服務中）」這一行，讓你知道還有哪些老師、他們目前的狀態。系統是以「個案 + 服務碼別」為一組來看服務狀況：預約規則、未約提醒、結案，都是整組一起算。</p>
 <p>每次操作後，右上角會出現「儲存中…」。變成「已儲存」之前，請不要關掉網頁。</p>
 <figure><img loading="lazy" alt="登入與畫面" src="img/t01.webp" /><figcaption>圖 1　① 輸入手機與 PIN　② 登入後的畫面</figcaption></figure>
 <h3 id="s5">2. 日期規則</h3>
@@ -207,12 +208,13 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 </tr>
 </tbody>
 </table></div>
+<p>上面的天數看的是「這位個案這個碼別多久開始服務」。如果同組已經有其他老師在服務，你是加入一起服務，回覆時會改成月曆，照後續服務的規則選日期，不受 15 天限制，也不用填超過 7 天的原因。</p>
 <p><strong>後續服務</strong></p>
 <p>同一位個案、同一個服務碼別，不管是哪位老師服務，都要符合下面的規則：</p>
 <ul>
 <li>兩次服務至少間隔 7 天。</li>
 <li>每個月最多 3 次。</li>
-<li>一次最多先約 4 次。</li>
+<li>一次最多先約 4 次，同組所有老師合計。</li>
 </ul>
 <p>不符合規則的日期會變成灰色，點一下可以看到原因，例如「李大華 老師已預約 12/16 服務 CA07，同一服務碼別要間隔 7 天以上」。</p>
 <p>這些天數和次數由美英設定，實際以畫面上顯示的為準。</p>
@@ -223,6 +225,7 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 <li>點你要的日期，再按「送出」。</li>
 </ol>
 <p>送出後，這筆會移到「待服務」。</p>
+<p>如果同組已經有其他老師在服務，按「回覆首次服務日」會出現月曆，上方會寫「某某老師已經在服務這位個案，你是加入一起服務」。點可以選的日期，再按「回覆」就好。</p>
 <figure><img loading="lazy" alt="回覆第一次服務日" src="img/t02.webp" /><figcaption>圖 2　① 按回覆首次服務日　② 日期清單　③ 選好日期後送出</figcaption></figure>
 <h3 id="s7">4. 日期超過第 7 天</h3>
 <p>選到橘色日期時，會出現提醒和原因選項。</p>
@@ -273,24 +276,25 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 </ul>
 <p>服務日當天以後才會出現「完成」按鈕。第一次服務不能在這裡改時間，要用「申請改時間」。</p>
 <p>卡片上標「舊案」的，是系統上線前就在服務的個案，第一行「上次服務」是美英帶入時填的日期。</p>
+<p>有共同服務的老師時，卡片上方會列出他們。你只看得到自己的服務紀錄，但預約月曆上看得到其他老師的預約。</p>
 <p>如果某一次預約下方出現紅字「這次預約不符合規則」，表示前面多了一筆服務紀錄（例如補登核准後），請按「改時間」換一天。</p>
 <figure><img loading="lazy" alt="服務中" src="img/t08.webp" /><figcaption>圖 8　① 服務中的卡片與服務紀錄　② 舊案</figcaption></figure>
 <h3 id="s13">10. 預約下一次服務</h3>
 <ol>
-<li>在「服務中」找到個案，按「預約下一次」。按鈕上會顯示目前已約幾次。</li>
+<li>在「服務中」找到個案，按「預約下一次」。按鈕上會顯示目前已約幾次，有共同服務的老師時是「全組已約」，所有老師合計。</li>
 <li>月曆上綠色的日子可以選；灰色的不能選，點一下會顯示原因。右上角有小圓點的，是這位個案已經排的服務，棕色字是其他老師的預約（標老師的姓）。</li>
 <li>點日期，再按下方「預約」。</li>
 </ol>
-<p>可以用月曆上方的箭頭換月份。已約滿 4 次時，「預約下一次」會變成灰色。</p>
+<p>可以用月曆上方的箭頭換月份。全組已約滿 4 次時，「預約下一次」會變成灰色。</p>
 <p>改時間的操作一樣：按那一次的「改時間」，選新日期，再按「改到」。後續服務改時間不需要美英核准。</p>
 <figure><img loading="lazy" alt="預約下一次" src="img/t09.webp" /><figcaption>圖 9　① 按預約下一次　② 點灰色日期看原因　③ 選好日期後預約</figcaption></figure>
 <h3 id="s14">11. 沒有約下一次的提醒</h3>
-<p>最後一次服務完成後，如果一直沒有約下一次，卡片會提醒你：</p>
+<p>最後一次服務完成後，如果一直沒有約下一次，卡片會提醒你。有共同服務的老師時，是整組一起看：任何一位老師去過或已經約了下一次，就不會提醒；提醒內容也會寫出最後一次是哪位老師去的。</p>
 <ul>
 <li><strong>黃色</strong>：已經 14 天沒有預約。</li>
 <li><strong>紅色</strong>：已經 21 天沒有預約，美英那邊也會看到。</li>
 </ul>
-<p>約好下一次之後，提醒就會消失。</p>
+<p>不管是你或共同服務的老師，只要有人約好下一次，提醒就會消失。</p>
 <figure><img loading="lazy" alt="未約提醒" src="img/t10.webp" /><figcaption>圖 10　① 黃色提醒　② 紅色提醒</figcaption></figure>
 <h3 id="s15">12. 補登已服務</h3>
 <p>已經去服務了，系統卻沒有紀錄（例如忘了先預約），請用補登。</p>
@@ -311,7 +315,8 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 <li>按「確定結案」。</li>
 <li>畫面會提醒你到照管系統登打結案資料，請記得完成。</li>
 </ol>
-<p>結案後，已經預約、還沒到的服務會自動取消，這筆會移到「已結束」。</p>
+<p>結案是整組一起：同一位個案、同一個服務碼別，其他老師的派案也會一起結案（例如個案過世，大家都不用再去）。按結案時，畫面會先列出哪些老師會一起結案。</p>
+<p>結案後，所有老師已經預約、還沒到的服務都會自動取消，這筆會移到「已結束」。</p>
 <figure><img loading="lazy" alt="結案" src="img/t12.webp" /><figcaption>圖 12　① 選結案原因　② 提醒到照管系統登打</figcaption></figure>
 <h3 id="s17">14. 異常通報</h3>
 <p>因為個案那邊的原因沒辦法服務時（例如家屬無法配合時間、家屬不想參加），請送出異常通報。「待回覆」和「待服務」都可以按。</p>
@@ -320,7 +325,11 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 <li>選原因，選「其他」要自己寫。</li>
 <li>按「送出異常通報」。</li>
 </ol>
-<p>送出後，這筆會交給美英處理，她會先和家屬協調，再決定改派或取消。</p>
+<p>送出後，你這筆派案就結束了，交給美英處理。</p>
+<ul>
+<li>有共同服務的老師時，其他老師照常服務，他們的卡片上會看到你回報的原因。</li>
+<li>原因是「家屬不想參加」這類整個個案都不行的，或同組所有老師都回報無法服務，美英會先和家屬協調，再決定改派或取消。</li>
+</ul>
 <figure class="phone"><img loading="lazy" alt="異常通報" src="img/t13.webp" /><figcaption>圖 13　送出異常通報</figcaption></figure>
 <h3 id="s18">15. 行事曆</h3>
 <p>分頁列最右邊是「行事曆」，手機上要把分頁列往左滑才看得到。</p>
@@ -331,7 +340,7 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 </ul>
 <figure class="phone"><img loading="lazy" alt="行事曆" src="img/t14.webp" /><figcaption>圖 14　行事曆</figcaption></figure>
 <h3 id="s19">16. 已結束</h3>
-<p>「已結束」可以看到已結案的派案，以及你送出異常通報、等美英處理的派案。這裡只能查看，不用操作。</p>
+<p>「已結束」可以看到已結案的派案，以及你送出異常通報、等美英處理的派案。由共同服務的老師結案的，會寫「由 某某 老師結案」。這裡只能查看，不用操作。</p>
 <figure class="phone"><img loading="lazy" alt="已結束" src="img/t15.webp" /><figcaption>圖 15　已結束</figcaption></figure>
 <h3 id="s20">17. 改 PIN 與登出</h3>
 <p><strong>改 PIN</strong></p>
@@ -355,6 +364,7 @@ figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
 <li><strong>第一次服務沒有日期可以選</strong>：代表已經超過派案日第 15 天，請按「異常通報」，並聯絡美英。</li>
 <li><strong>想約的日子是灰色</strong>：點一下看原因。通常是離上一次服務不到 7 天、這個月已經約滿，或其他老師已經約了附近的日子。</li>
 <li><strong>去服務了，但忘了在系統預約</strong>：用「補登已服務」，等美英核准。</li>
+<li><strong>我沒有按結案，派案卻結案了</strong>：同組其他老師按了結案，整組會一起結案。到「已結束」可以看到是哪位老師結案的。</li>
 </ul>
 </main>
 </div>
